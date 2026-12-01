@@ -627,6 +627,7 @@ function renderEquipos() {
 // ---------- DATOS
 // ---------- HIPÓTESIS vigiladas (model/hipotesis.py; data/backtest/RENTABILIDAD.md)
 let hipSel = '', hipOficial = false;
+const hipAbiertas = new Set();     // hipótesis desdobladas en la tabla de estado
 const ESTADO = { acumulando: ['pd', 'acumulando'], pasa: ['ok', 'pasa el criterio'], 'no pasa': ['ko', 'no pasa'] };
 function hipPL(x) { return x.hit == null ? 0 : x.hit ? x.price - 1 : -1; }
 function hipCurve(rows, desde) {
@@ -669,6 +670,18 @@ function hipTotal(rows) {
     <td class="l">${h}/${n} aciertos${n ? ' (' + pct(h / n) + ')' : ''}</td><td class="l"></td><td>${num(cuota, 2)}</td><td>${pct(pm)}</td><td>${clv == null ? '—' : sgn(100 * clv) + '%'}</td>
     <td class="${cls(pl)}">ROI ${n ? sgn(100 * pl / n) + '%' : '—'}</td><td class="${cls(pl)}">${sgn(pl, 2)}u</td></tr></tfoot>`;
 }
+function hipStats(rows) {     // mismo cálculo que model/hipotesis.resumen: t con error estándar por jugador-partido
+  const liq = rows.filter(x => x.hit != null), n = liq.length, un = new Map();
+  let pl = 0, hits = 0, sc = 0, nc = 0, sk = 0;
+  const clv = [];
+  liq.forEach(x => { const r = hipPL(x), k = x.game_id + x.subject, u = un.get(k) || [0, 0];
+    pl += r; hits += x.hit === 1 ? 1 : 0; sc += x.price; u[0] += r; u[1]++; un.set(k, u); if (x.clv_dk != null) clv.push(x.clv_dk); });
+  const roi = n ? pl / n : null;
+  let t = null;
+  if (n >= 5 && un.size >= 3) { let ss = 0; un.forEach(([g, c]) => ss += (g - roi * c) ** 2); const se = Math.sqrt(ss) / n; t = se > 0 ? roi / se : null; }
+  return { unidades: un.size, liquidadas: n, acierto: n ? hits / n : null, cuota: n ? sc / n : null, pl, roi, t,
+           clv_dk: clv.length ? clv.reduce((a, b) => a + b, 0) / clv.length : null, n_clv_dk: clv.length };
+}
 function hipTot(o, q) {       // oficial + retroactivo
   const nl = o.liquidadas + q.liquidadas, pl = o.pl + q.pl;
   if (!nl) return '<td class="gs">' + (o.unidades + q.unidades) + '</td><td>—</td><td>—</td><td>—</td>';
@@ -691,12 +704,26 @@ function renderHip() {
     <div class="card"><div class="card-title">Estado de las hipótesis</div><div class="tablewrap"><table><thead>
       <tr><th class="l" rowspan="2">Hipótesis</th><th class="l" rowspan="2">Estado</th><th rowspan="2">Progreso</th><th colspan="7" class="grp gs">Oficial <span class="muted">· cuenta desde ${esc(desde0)} o su fecha</span></th><th colspan="4" class="grp gs">Retroactivo <span class="muted">· no cuenta</span></th><th colspan="4" class="grp gs">Total <span class="muted">· oficial + retro</span></th></tr>
       <tr><th class="gs">n</th><th>Acierto</th><th>Cuota</th><th>ROI</th><th>P&L</th><th>t</th><th>CLV vs DK</th><th class="gs">n</th><th>Acierto</th><th>ROI</th><th>P&L</th><th class="gs">n</th><th>Acierto</th><th>ROI</th><th>P&L</th></tr></thead><tbody>
-    ${R.map(r => { const o = r.oficial, q = r.retro, e = ESTADO[r.estado] || ['nt', r.estado], pr = Math.min(1, o.unidades / r.n_objetivo);
-      return `<tr><td class="l"><b>${esc(r.id)}</b> ${esc(r.nombre)}${r.desde && r.desde !== desde0 ? ` <span class="muted">· desde ${esc(r.desde)}</span>` : ''}</td><td class="l"><span class="badge ${e[0]}">${e[1]}</span></td>
-        <td data-tip="${o.unidades} de ${r.n_objetivo} ${esc(r.unidad)}"><div style="display:flex;align-items:center;gap:6px;justify-content:flex-end"><div style="width:70px;height:6px;border-radius:3px;background:var(--surface-2);overflow:hidden"><div style="width:${(100 * pr).toFixed(0)}%;height:100%;background:var(--series-1)"></div></div><span class="muted">${o.unidades}/${r.n_objetivo}</span></div></td>
-        ${cell(o)}<td class="muted gs">${q.unidades}</td><td class="muted">${pct(q.acierto)}</td><td class="muted">${q.roi == null ? '—' : sgn(100 * q.roi) + '%'}</td><td class="muted">${q.liquidadas ? sgn(q.pl, 1) + 'u' : '—'}</td>${hipTot(o, q)}</tr>`; }).join('')}
+    ${R.map(r => {
+      const o = r.oficial, q = r.retro, e = ESTADO[r.estado] || ['nt', r.estado], pr = Math.min(1, o.unidades / r.n_objetivo);
+      const s5 = r.id === 'S5' || r.de === 'S5', abierta = hipAbiertas.has(r.id), desdeR = r.desde || desde0;
+      const fila = (nombre, estado, prog, o, q, extra) => `<tr${extra}><td class="l">${nombre}</td><td class="l">${estado}</td><td>${prog}</td>
+        ${cell(o)}<td class="muted gs">${q.unidades}</td><td class="muted">${pct(q.acierto)}</td><td class="muted">${q.roi == null ? '—' : sgn(100 * q.roi) + '%'}</td><td class="muted">${q.liquidadas ? sgn(q.pl, 1) + 'u' : '—'}</td>${hipTot(o, q)}</tr>`;
+      let h = fila(`${s5 ? `<span class="hip-car" style="display:inline-block;width:12px">${abierta ? '▾' : '▸'}</span>` : ''}<b>${esc(r.id)}</b> ${esc(r.nombre)}${r.desde && r.desde !== desde0 ? ` <span class="muted">· desde ${esc(r.desde)}</span>` : ''}`,
+        `<span class="badge ${e[0]}">${e[1]}</span>`,
+        `<div data-tip="${o.unidades} de ${r.n_objetivo} ${esc(r.unidad)}" style="display:flex;align-items:center;gap:6px;justify-content:flex-end"><div style="width:70px;height:6px;border-radius:3px;background:var(--surface-2);overflow:hidden"><div style="width:${(100 * pr).toFixed(0)}%;height:100%;background:var(--series-1)"></div></div><span class="muted">${o.unidades}/${r.n_objetivo}</span></div>`,
+        o, q, s5 ? ` class="hip-exp" data-hid="${esc(r.id)}" style="cursor:pointer" title="Click para desdoblar en puntos y asistencias"` : '');
+      if (s5) {     // desdoble por estadística, calculado del detalle con la misma fecha de corte que la fila madre
+        const base = all.filter(x => r.de ? x.hid === r.de && x.side === r.side : x.hid === r.id);
+        for (const [mk, nom] of [['player_pts', 'Puntos'], ['player_ast', 'Asistencias']]) {
+          const b = base.filter(x => x.market === mk);
+          h += fila(`<span style="padding-left:18px">↳ ${nom}</span>`, '', '', hipStats(b.filter(x => x.fecha >= desdeR)), hipStats(b.filter(x => x.fecha < desdeR)),
+            ` class="hip-sub" data-padre="${esc(r.id)}" style="background:var(--surface-2);${abierta ? '' : 'display:none'}"`);
+        }
+      }
+      return h; }).join('')}
     </tbody></table></div>
-    <p class="note">Estado: "acumulando" hasta llegar al objetivo; después "pasa" si ROI &gt; 0 con t &gt; 2 (S1: CLV &gt; 0 y acierto ≥ 52.6 %). Cambiar un umbral reinicia la prueba.</p></div>
+    <p class="note">Estado: "acumulando" hasta llegar al objetivo; después "pasa" si ROI &gt; 0 con t &gt; 2 (S1: CLV &gt; 0 y acierto ≥ 52.6 %). Cambiar un umbral reinicia la prueba. Click en S5, S5-Más o S5-Menos para desdoblar en puntos y asistencias (misma fecha de corte).</p></div>
     <div class="card"><div class="card-title">Reglas fijadas</div><div class="tablewrap"><table><thead><tr><th class="l">Hipótesis</th><th class="l">Regla</th><th class="l">De dónde sale</th><th class="l">Criterio para darla por probada</th></tr></thead><tbody>
       ${R.map(r => `<tr><td class="l"><b>${esc(r.id)}</b></td><td class="l wrap" style="min-width:260px">${esc(r.regla)}</td><td class="l muted wrap" style="min-width:260px">${esc(r.base)}</td><td class="l wrap" style="min-width:180px">${esc(r.criterio)}</td></tr>`).join('')}</tbody></table></div></div>
     <div class="card"><div class="card-title">P&L acumulado (1u por selección, cuota Betano)${hipSel ? ' — ' + esc(hipSel) : ' — todas'}</div>${hipCurve(rows, desde)}</div>
@@ -707,6 +734,12 @@ function renderHip() {
       ${rows.slice(0, 600).map(x => `<tr class="${x.fecha < desde ? 'muted' : ''}"><td class="l">${esc(x.fecha)}${x.fecha < desde ? ' <span class="badge nt">retro</span>' : ''}</td><td class="l">${esc(x.partido)}</td><td class="l">${esc(x.final || '')}</td><td class="l">${esc(x.hid)}</td><td class="l">${esc(x.seleccion)}</td><td class="l">${x.real == null ? '—' : esc(x.real)}</td>
         <td>${num(x.price, 2)}</td><td>${pct(x.p_model)}</td><td>${x.clv_dk == null ? '—' : sgn(100 * x.clv_dk) + '%'}</td>
         <td>${x.hit === 1 ? '<span class="badge ok">✓</span>' : x.hit === 0 ? '<span class="badge ko">✗</span>' : '<span class="badge pd">pendiente</span>'}</td><td>${x.hit == null ? '—' : sgn(hipPL(x), 2)}</td></tr>`).join('') || '<tr><td colspan="11" class="empty">Sin selecciones.</td></tr>'}</tbody>${hipTotal(rows)}</table></div></div>`;
+  el.querySelectorAll('tr.hip-exp').forEach(tr => tr.onclick = () => {     // desdobla sin re-renderizar (conserva el scroll)
+    const id = tr.dataset.hid, abrir = !hipAbiertas.has(id);
+    abrir ? hipAbiertas.add(id) : hipAbiertas.delete(id);
+    tr.querySelector('.hip-car').textContent = abrir ? '▾' : '▸';
+    el.querySelectorAll('tr.hip-sub').forEach(s => { if (s.dataset.padre === id) s.style.display = abrir ? '' : 'none'; });
+  });
   $('#hp-sel').onchange = e => { hipSel = e.target.value; renderHip(); };
   $('#hp-of').onchange = e => { hipOficial = e.target.checked; renderHip(); };
 }
