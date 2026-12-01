@@ -626,7 +626,8 @@ function renderEquipos() {
 
 // ---------- DATOS
 // ---------- HIPÓTESIS vigiladas (model/hipotesis.py; data/backtest/RENTABILIDAD.md)
-let hipSel = '', hipOficial = false;
+let hipSel = '', hipOficial = false, hipStat = '';     // hipStat: '' | player_pts | player_ast (solo familia S5)
+const S5STAT = [['player_pts', 'Puntos'], ['player_ast', 'Asistencias']];
 const hipAbiertas = new Set();     // hipótesis desdobladas en la tabla de estado
 const ESTADO = { acumulando: ['pd', 'acumulando'], pasa: ['ok', 'pasa el criterio'], 'no pasa': ['ko', 'no pasa'] };
 function hipPL(x) { return x.hit == null ? 0 : x.hit ? x.price - 1 : -1; }
@@ -666,7 +667,7 @@ function hipTotal(rows) {
   const pl = liq.reduce((a, x) => a + hipPL(x), 0), avg = (a, f) => { const v = a.map(f).filter(z => z != null); return v.length ? v.reduce((p, q) => p + q, 0) / v.length : null; };
   const cuota = avg(liq, x => x.price), pm = avg(liq, x => x.p_model), clv = avg(liq, x => x.clv_dk);
   const cls = v => v > 0 ? 'hit1' : v < 0 ? 'hit0' : '';
-  return `<tfoot><tr><td class="l">TOTAL</td><td class="l">${rows.length} selecciones · ${n} liquidadas</td><td class="l"></td><td class="l">${esc(hipSel || 'todas')}</td>
+  return `<tfoot><tr><td class="l">TOTAL</td><td class="l">${rows.length} selecciones · ${n} liquidadas</td><td class="l"></td><td class="l">${esc(hipSel || 'todas')}${hipStat ? ' · ' + (hipStat === 'player_pts' ? 'Puntos' : 'Asistencias') : ''}</td>
     <td class="l">${h}/${n} aciertos${n ? ' (' + pct(h / n) + ')' : ''}</td><td class="l"></td><td>${num(cuota, 2)}</td><td>${pct(pm)}</td><td>${clv == null ? '—' : sgn(100 * clv) + '%'}</td>
     <td class="${cls(pl)}">ROI ${n ? sgn(100 * pl / n) + '%' : '—'}</td><td class="${cls(pl)}">${sgn(pl, 2)}u</td></tr></tfoot>`;
 }
@@ -694,7 +695,10 @@ function renderHip() {
   const desde0 = H.vigente_desde, all = H.detalle || [], hs = R.find(r => r.id === hipSel);
   const desde = (hs && hs.desde) || desde0;     // S5-Más / S5-Menos cuentan desde su propia fecha
   const match = x => !hipSel || x.hid === hipSel || (hs && hs.de && x.hid === hs.de && x.side === hs.side);
-  const rows = all.filter(x => match(x) && (!hipOficial || x.fecha >= desde));
+  const s5Sel = !!hs && (hs.id === 'S5' || hs.de === 'S5');
+  if (!s5Sel) hipStat = '';
+  const statNom = (S5STAT.find(([k]) => k === hipStat) || [])[1];
+  const rows = all.filter(x => match(x) && (!hipOficial || x.fecha >= desde) && (!hipStat || x.market === hipStat));
   const cell = o => `<td class="gs">${o.unidades}</td><td>${pct(o.acierto)}</td><td>${num(o.cuota, 2)}</td>
     <td class="${o.roi == null ? '' : o.roi > 0 ? 'hit1' : 'hit0'}">${o.roi == null ? '—' : sgn(100 * o.roi) + '%'}</td><td>${o.liquidadas ? sgn(o.pl, 1) + 'u' : '—'}</td>
     <td class="muted">${o.t == null ? '—' : num(o.t, 1)}</td><td class="muted">${o.clv_dk == null ? '—' : sgn(100 * o.clv_dk) + '% (' + o.n_clv_dk + ')'}</td>`;
@@ -726,9 +730,11 @@ function renderHip() {
     <p class="note">Estado: "acumulando" hasta llegar al objetivo; después "pasa" si ROI &gt; 0 con t &gt; 2 (S1: CLV &gt; 0 y acierto ≥ 52.6 %). Cambiar un umbral reinicia la prueba. Click en S5, S5-Más o S5-Menos para desdoblar en puntos y asistencias (misma fecha de corte).</p></div>
     <div class="card"><div class="card-title">Reglas fijadas</div><div class="tablewrap"><table><thead><tr><th class="l">Hipótesis</th><th class="l">Regla</th><th class="l">De dónde sale</th><th class="l">Criterio para darla por probada</th></tr></thead><tbody>
       ${R.map(r => `<tr><td class="l"><b>${esc(r.id)}</b></td><td class="l wrap" style="min-width:260px">${esc(r.regla)}</td><td class="l muted wrap" style="min-width:260px">${esc(r.base)}</td><td class="l wrap" style="min-width:180px">${esc(r.criterio)}</td></tr>`).join('')}</tbody></table></div></div>
-    <div class="card"><div class="card-title">P&L acumulado (1u por selección, cuota Betano)${hipSel ? ' — ' + esc(hipSel) : ' — todas'}</div>${hipCurve(rows, desde)}</div>
+    <div class="card"><div class="card-title">P&L acumulado (1u por selección, cuota Betano)${hipSel ? ' — ' + esc(hipSel) : ' — todas'}${statNom ? ' · ' + statNom : ''}</div>${hipCurve(rows, desde)}
+      ${s5Sel && !hipStat ? S5STAT.map(([k, nom]) => `<div class="card-title" style="margin-top:16px">${esc(hipSel)} · ${nom}</div>${hipCurve(rows.filter(x => x.market === k), desde)}`).join('') : ''}</div>
     <div class="card"><div class="card-title">Selecciones</div>
       <div class="filters">Hipótesis: <select id="hp-sel"><option value="">Todas</option>${R.map(r => `<option value="${esc(r.id)}" ${r.id === hipSel ? 'selected' : ''}>${esc(r.id)} ${esc(r.nombre)}</option>`).join('')}</select>
+        ${s5Sel ? `Estadística: <select id="hp-stat"><option value="">Puntos y asistencias</option>${S5STAT.map(([k, nom]) => `<option value="${k}" ${k === hipStat ? 'selected' : ''}>${nom}</option>`).join('')}</select>` : ''}
         <label><input type="checkbox" id="hp-of" ${hipOficial ? 'checked' : ''}> solo desde ${esc(desde)}</label><span class="count">${rows.length} selecciones</span></div>
       <div class="tablewrap scroll"><table><thead><tr><th class="l">Fecha</th><th class="l">Partido</th><th class="l">Final</th><th class="l">Hip.</th><th class="l">Selección</th><th class="l">Real</th><th>Cuota</th><th>P modelo</th><th>CLV vs DK</th><th>Resultado</th><th>P&L</th></tr></thead><tbody>
       ${rows.slice(0, 600).map(x => `<tr class="${x.fecha < desde ? 'muted' : ''}"><td class="l">${esc(x.fecha)}${x.fecha < desde ? ' <span class="badge nt">retro</span>' : ''}</td><td class="l">${esc(x.partido)}</td><td class="l">${esc(x.final || '')}</td><td class="l">${esc(x.hid)}</td><td class="l">${esc(x.seleccion)}</td><td class="l">${x.real == null ? '—' : esc(x.real)}</td>
@@ -742,6 +748,7 @@ function renderHip() {
   });
   $('#hp-sel').onchange = e => { hipSel = e.target.value; renderHip(); };
   $('#hp-of').onchange = e => { hipOficial = e.target.checked; renderHip(); };
+  if ($('#hp-stat')) $('#hp-stat').onchange = e => { hipStat = e.target.value; renderHip(); };
 }
 
 function renderDatos() {
