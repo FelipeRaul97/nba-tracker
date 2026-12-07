@@ -127,6 +127,7 @@ svg .axis { stroke: var(--border-2); } svg .gridl { stroke: var(--grid); }
   <section id="t-crit"></section>
   <section id="t-equipos"></section>
   <section id="t-hip"></section>
+  <section id="t-mezcla"></section>
   <section id="t-datos"></section>
 </div><div id="tip"></div></div>
 <script src="data.js"></script>
@@ -172,8 +173,8 @@ $('#meta').innerHTML = PUB ? `Actualizado ${esc(m.generado)} · PICK y COMBO del
 
 // ---------- pestañas
 const TABS_ALL = [['apuestas', 'Mis apuestas'], ['partidos', 'Partidos'], ['reglas', 'Reglas (PICK)'], ['registro', 'Registro (todas las cuotas)'], ['tendencias', 'Tendencias'], ['mercados', 'Mercados'], ['calib', 'Calibración'],
-  ['estudio', 'Estudio EV / CLV'], ['clv', 'CLV Betano'], ['crit', 'Descanso y bajas'], ['equipos', 'Por equipo'], ['hip', 'Hipótesis'], ['datos', 'Datos']];
-const TABS = PUB ? [['picks', 'Apuestas'], ['reglas', 'Por regla'], ['registro', 'Mercados (todas las cuotas)'], ['calib', 'Calibración'], ['hip', 'Hipótesis']]
+  ['estudio', 'Estudio EV / CLV'], ['clv', 'CLV Betano'], ['crit', 'Descanso y bajas'], ['equipos', 'Por equipo'], ['hip', 'Hipótesis'], ['mezcla', 'P mezcla'], ['datos', 'Datos']];
+const TABS = PUB ? [['picks', 'Apuestas'], ['reglas', 'Por regla'], ['registro', 'Mercados (todas las cuotas)'], ['calib', 'Calibración'], ['hip', 'Hipótesis'], ['mezcla', 'P mezcla']]
   .concat((D.apuestas || []).length ? [['apuestas', 'Apostadas por mí']] : []) : [['picks', 'Apuestas']].concat(TABS_ALL);
 $('#tabs').innerHTML = TABS.map(([k, t]) => `<button data-k="${k}">${t}</button>`).join('');
 const showTab = k => { document.querySelectorAll('nav.tabs button').forEach(b => b.classList.toggle('on', b.dataset.k === k));
@@ -751,6 +752,76 @@ function renderHip() {
   if ($('#hp-stat')) $('#hp-stat').onchange = e => { hipStat = e.target.value; renderHip(); };
 }
 
+// ---------- P MEZCLA: cómo le iría a la hipótesis S5 si la P fuera «modelo + mercado sin margen» (solo líneas Más/Menos de jugador)
+const MZ = { w: null, p: 55, stat: '', side: 'under', cuota: 3 };
+let MZR = null;
+const mzLogit = p => { p = Math.min(.99, Math.max(.01, p)); return Math.log(p / (1 - p)); }, mzExpit = z => 1 / (1 + Math.exp(-z));
+const mzPmez = (r, w) => mzExpit(w * mzLogit(r.p_model) + (1 - w) * mzLogit(r.p_mkt));
+function mzRows() {
+  if (MZR) return MZR;
+  const M = D.mezcla || {}, cols = M.cols || [], J = M.juegos || {};
+  const s5 = new Set(((D.hipotesis || {}).detalle || []).filter(x => x.hid === 'S5').map(x => [x.game_id, x.market, x.subject, x.side, x.line].join('|')));
+  MZR = (M.filas || []).map(f => { const r = {}; cols.forEach((c, i) => r[c] = f[i]);
+    const j = J[r.game_id] || ['', '']; r.fecha = j[0]; r.partido = j[1]; r.side = r.side === 'o' ? 'over' : 'under';
+    r.enS5 = s5.has([r.game_id, r.stat === 'pts' ? 'player_pts' : 'player_ast', r.subject, r.side, r.line].join('|'));
+    r.seleccion = `${r.subject} ${r.side === 'over' ? 'Más' : 'Menos'} de ${r.line} ${r.stat === 'pts' ? 'pts' : 'ast'}`; return r; });
+  return MZR;
+}
+function renderMezcla() {
+  const el = $('#t-mezcla'), M = D.mezcla;
+  if (!M || !(M.filas || []).length) { el.innerHTML = '<div class="empty">Sin datos de P mezclada: correr tracker_export.py.</div>'; return; }
+  if (MZ.w == null) MZ.w = Math.round(100 * M.w);
+  const opt = (v, t, cur) => `<option value="${v}" ${String(v) === String(cur) ? 'selected' : ''}>${t}</option>`;
+  el.innerHTML = `<div class="card"><div class="card-title">La hipótesis S5 con la P mezclada</div>
+    <p class="note" style="margin-bottom:10px"><b>P mezclada</b> = mezcla en logit de la P del modelo y la P del mercado <b>sin margen</b> (las dos cuotas del Más/Menos de Betano):
+      P = expit(w·logit(modelo) + (1−w)·logit(mercado)). Con w = 100 % es el modelo solo; con w = 0 % es el mercado. El peso base (${Math.round(100 * M.w)} % modelo) salió de estas mismas semanas,
+      así que <b>todo lo anterior al ${esc(M.desde)} es retroactivo</b> (no prueba nada); desde esa fecha la prueba cuenta hacia adelante. Solo entran las líneas Más/Menos de puntos y asistencias
+      (las escaleras «N+» no tienen el otro lado: no se les puede quitar el margen); el 18–19 nov y el 1–2 dic no se guardó ningún Más/Menos (solo escaleras), así que esos días no aparecen. Los dos métodos eligen con la <b>misma P mínima</b>; sin la ventana de EV de S5 (se decide por P).</p>
+    <div class="filters">Peso del modelo <input type="range" id="mz-w" min="0" max="100" step="5" value="${MZ.w}" style="vertical-align:middle"> <b id="mz-wv"></b>
+      · P mínima <input type="range" id="mz-p" min="50" max="75" step="1" value="${MZ.p}" style="vertical-align:middle"> <b id="mz-pv"></b>
+      · Lado <select id="mz-side">${opt('under', 'Menos', MZ.side)}${opt('over', 'Más', MZ.side)}${opt('', 'Ambos', MZ.side)}</select>
+      · Estadística <select id="mz-stat">${opt('', 'Puntos y asistencias', MZ.stat)}${opt('pts', 'Puntos', MZ.stat)}${opt('ast', 'Asistencias', MZ.stat)}</select>
+      · Cuota máx <select id="mz-c">${opt(3, '3.0', MZ.cuota)}${opt(2.2, '2.2', MZ.cuota)}${opt(2, '2.0', MZ.cuota)}${opt(1.9, '1.9', MZ.cuota)}</select></div></div>
+    <div id="mz-out"></div>`;
+  const upd = () => { MZ.w = +$('#mz-w').value; MZ.p = +$('#mz-p').value; MZ.side = $('#mz-side').value; MZ.stat = $('#mz-stat').value; MZ.cuota = +$('#mz-c').value; mzUpdate(); };
+  ['#mz-w', '#mz-p'].forEach(s => $(s).oninput = upd); ['#mz-side', '#mz-stat', '#mz-c'].forEach(s => $(s).onchange = upd);
+  mzUpdate();
+}
+function mzUpdate() {
+  const M = D.mezcla, desde = M.desde, w = MZ.w / 100, P = MZ.p / 100, out = $('#mz-out');
+  $('#mz-wv').textContent = MZ.w + ' % modelo / ' + (100 - MZ.w) + ' % mercado'; $('#mz-pv').textContent = MZ.p + ' %';
+  const base = mzRows().filter(r => (!MZ.stat || r.stat === MZ.stat) && (!MZ.side || r.side === MZ.side) && r.price <= MZ.cuota);
+  base.forEach(r => r.p_mez = mzPmez(r, w));
+  const A = base.filter(r => r.p_model >= P), B = base.filter(r => r.p_mez >= P);
+  const C = base.slice().sort((a, b) => b.p_mez - a.p_mez).slice(0, A.length);       // la mezcla con tantas selecciones como el modelo
+  const sa = new Set(A), sb = new Set(B), solo = A.filter(r => !sb.has(r)), ambas = A.filter(r => sb.has(r)), nuevas = B.filter(r => !sa.has(r));
+  const cls = v => v > 0 ? 'hit1' : v < 0 ? 'hit0' : '', avg = (a, f) => { const v = a.filter(x => x.hit != null).map(f); return v.length ? v.reduce((p, q) => p + q, 0) / v.length : null; };
+  const fila = (nom, rows, pf, nota) => { const t = hipStats(rows), o = hipStats(rows.filter(r => r.fecha >= desde));
+    return `<tr><td class="l"><b>${nom}</b>${nota ? ` <span class="muted">${nota}</span>` : ''}</td><td class="gs">${rows.length}</td><td>${t.liquidadas}</td><td>${pct(t.acierto)}</td><td>${pct(avg(rows, pf))}</td><td>${num(t.cuota, 2)}</td>
+      <td class="${cls(t.roi)}">${t.roi == null ? '—' : sgn(100 * t.roi) + '%'}</td><td class="${cls(t.pl)}">${t.liquidadas ? sgn(t.pl, 1) + 'u' : '—'}</td><td class="muted">${t.t == null ? '—' : num(t.t, 1)}</td>
+      <td class="gs">${o.liquidadas}</td><td class="${cls(o.roi)}">${o.roi == null ? '—' : sgn(100 * o.roi) + '%'}</td><td class="${cls(o.pl)}">${o.liquidadas ? sgn(o.pl, 1) + 'u' : '—'}</td></tr>`; };
+  const gfila = (nom, rows, pf) => { const t = hipStats(rows); return `<tr><td class="l">${nom}</td><td>${rows.length}</td><td>${pct(t.acierto)}</td><td>${pct(avg(rows, pf))}</td><td>${num(t.cuota, 2)}</td>
+      <td class="${cls(t.roi)}">${t.roi == null ? '—' : sgn(100 * t.roi) + '%'}</td><td class="${cls(t.pl)}">${t.liquidadas ? sgn(t.pl, 1) + 'u' : '—'}</td></tr>`; };
+  const ord = a => a.slice().sort((x, y) => y.fecha.localeCompare(x.fecha) || y.p_mez - x.p_mez);
+  const curva = (rows, hid) => hipCurve(ord(rows).map(r => ({ ...r, hid })), desde);
+  const U = ord([...new Set([...A, ...B])]);
+  out.innerHTML = `<div class="card"><div class="card-title">Comparación con la misma P mínima (${MZ.p} %)</div><div class="tablewrap"><table><thead>
+      <tr><th class="l" rowspan="2">Cómo se elige</th><th colspan="8" class="grp gs">Todo el histórico (retroactivo + oficial)</th><th colspan="3" class="grp gs">Oficial <span class="muted">· desde ${esc(desde)}</span></th></tr>
+      <tr><th class="gs">Selecc.</th><th>Liquid.</th><th>Acierto</th><th>P media</th><th>Cuota</th><th>ROI</th><th>P&L</th><th>t</th><th class="gs">Liquid.</th><th>ROI</th><th>P&L</th></tr></thead><tbody>
+      ${fila('P del modelo', A, r => r.p_model, '(como hoy)')}${fila('P mezclada', B, r => r.p_mez)}${fila('P mezclada, mismo n', C, r => r.p_mez, `(las ${A.length} de mayor P)`)}</tbody></table></div>
+      <p class="note">«P mezclada, mismo n» compara con el mismo número de selecciones que el modelo: así no se confunde elegir mejor con elegir menos. P media = lo que promete cada método; compárala con el acierto.</p></div>
+    <div class="card"><div class="card-title">Qué cambia: líneas que solo elige el modelo, ambas, y las que agrega la mezcla</div><div class="tablewrap"><table><thead>
+      <tr><th class="l">Grupo</th><th>Selecc.</th><th>Acierto</th><th>P media (del que elige)</th><th>Cuota</th><th>ROI</th><th>P&L</th></tr></thead><tbody>
+      ${gfila('Solo el modelo (la mezcla las descarta)', solo, r => r.p_model)}${gfila('Las dos', ambas, r => r.p_mez)}${gfila('Solo la mezcla (las agrega)', nuevas, r => r.p_mez)}</tbody></table></div></div>
+    <div class="card"><div class="card-title">P&L acumulado (1u por selección, cuota Betano) — P del modelo</div>${curva(A, 'P modelo')}
+      <div class="card-title" style="margin-top:16px">P&L acumulado — P mezclada</div>${curva(B, 'P mezcla')}</div>
+    <div class="card"><div class="card-title">Selecciones <span class="muted">· ${U.length} (la unión de las dos formas de elegir)</span></div><div class="tablewrap scroll"><table><thead><tr><th class="l">Fecha</th><th class="l">Partido</th><th class="l">Selección</th><th>Cuota</th><th>P modelo</th><th>P mercado</th><th>P mezcla</th><th class="l">La elige</th><th class="l">En S5</th><th class="l">Real</th><th>Resultado</th><th>P&L</th></tr></thead><tbody>
+      ${U.slice(0, 500).map(r => `<tr class="${r.fecha < desde ? 'muted' : ''}"><td class="l">${esc(r.fecha)}${r.fecha < desde ? ' <span class="badge nt">retro</span>' : ''}</td><td class="l">${esc(r.partido)}</td><td class="l">${esc(r.seleccion)}</td><td>${num(r.price, 2)}</td><td>${pct(r.p_model)}</td><td>${pct(r.p_mkt)}</td><td>${pct(r.p_mez)}</td>
+        <td class="l">${sa.has(r) && sb.has(r) ? 'las dos' : sa.has(r) ? 'solo modelo' : 'solo mezcla'}</td><td class="l">${r.enS5 ? '✓' : ''}</td><td class="l">${r.real == null ? '—' : esc(r.real)}</td>
+        <td>${r.hit === 1 ? '<span class="badge ok">✓</span>' : r.hit === 0 ? '<span class="badge ko">✗</span>' : '<span class="badge pd">pendiente</span>'}</td><td>${r.hit == null ? '—' : sgn(hipPL(r), 2)}</td></tr>`).join('') || '<tr><td colspan="12" class="empty">Sin selecciones.</td></tr>'}</tbody></table></div>
+      ${U.length > 500 ? '<p class="note">Se muestran las 500 más recientes.</p>' : ''}</div>`;
+}
+
 function renderDatos() {
   const d = D.datos || {};
   $('#t-datos').innerHTML = `<div class="grid2"><div class="card"><div class="card-title">Fuentes — última lectura correcta</div><div class="tablewrap"><table><thead><tr><th class="l">Fuente</th><th class="l">Última OK (UTC)</th><th>Lecturas 24 h</th><th>Errores 24 h</th></tr></thead><tbody>
@@ -766,8 +837,8 @@ function renderDatos() {
 }
 
 function renderAll() {
-  if (PUB) { renderMetrics(); renderPicks(); renderReglas(); renderRegistro(); renderApuestas(); renderCalibPub(); renderHip(); return; }
-  renderMetrics(); renderPicks(); renderApuestas(); renderPartidos(); renderReglas(); renderRegistro(); renderTendencias(); renderMercados(); renderCalib(); renderEstudio(); renderCLV(); renderCrit(); renderEquipos(); renderHip(); renderDatos();
+  if (PUB) { renderMetrics(); renderPicks(); renderReglas(); renderRegistro(); renderApuestas(); renderCalibPub(); renderHip(); renderMezcla(); return; }
+  renderMetrics(); renderPicks(); renderApuestas(); renderPartidos(); renderReglas(); renderRegistro(); renderTendencias(); renderMercados(); renderCalib(); renderEstudio(); renderCLV(); renderCrit(); renderEquipos(); renderHip(); renderMezcla(); renderDatos();
 }
 renderAll();
 { const h = (location.hash || '#picks').slice(1); showTab(TABS.some(t => t[0] === h) ? h : 'picks'); }
