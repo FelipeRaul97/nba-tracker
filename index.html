@@ -694,7 +694,7 @@ function renderHip() {
   if (!R.length) { el.innerHTML = '<div class="empty">Sin hipótesis: correr tracker_export.py.</div>'; return; }
   const desde0 = H.vigente_desde, all = H.detalle || [], hs = R.find(r => r.id === hipSel);
   const desde = (hs && hs.desde) || desde0;     // S5-Más / S5-Menos cuentan desde su propia fecha
-  const match = x => !hipSel || x.hid === hipSel || (hs && hs.de && x.hid === hs.de && x.side === hs.side);
+  const match = x => !hipSel || x.hid === hipSel || (hs && hs.de && x.hid === hs.de && x.side === hs.side && (hs.pmin == null || (x.p_model != null && x.p_model >= hs.pmin)));
   const s5Sel = !!hs && (hs.id === 'S5' || hs.de === 'S5');
   if (!s5Sel) hipStat = '';
   const statNom = (S5STAT.find(([k]) => k === hipStat) || [])[1];
@@ -718,7 +718,7 @@ function renderHip() {
         `<div data-tip="${o.unidades} de ${r.n_objetivo} ${esc(r.unidad)}" style="display:flex;align-items:center;gap:6px;justify-content:flex-end"><div style="width:70px;height:6px;border-radius:3px;background:var(--surface-2);overflow:hidden"><div style="width:${(100 * pr).toFixed(0)}%;height:100%;background:var(--series-1)"></div></div><span class="muted">${o.unidades}/${r.n_objetivo}</span></div>`,
         o, q, s5 ? ` class="hip-exp" data-hid="${esc(r.id)}" style="cursor:pointer" title="Click para desdoblar en puntos y asistencias"` : '');
       if (s5) {     // desdoble por estadística, calculado del detalle con la misma fecha de corte que la fila madre
-        const base = all.filter(x => r.de ? x.hid === r.de && x.side === r.side : x.hid === r.id);
+        const base = all.filter(x => r.de ? x.hid === r.de && x.side === r.side && (r.pmin == null || (x.p_model != null && x.p_model >= r.pmin)) : x.hid === r.id);
         for (const [mk, nom] of [['player_pts', 'Puntos'], ['player_ast', 'Asistencias']]) {
           const b = base.filter(x => x.market === mk);
           h += fila(`<span style="padding-left:18px">↳ ${nom}</span>`, '', '', hipStats(b.filter(x => x.fecha >= desdeR)), hipStats(b.filter(x => x.fecha < desdeR)),
@@ -727,7 +727,7 @@ function renderHip() {
       }
       return h; }).join('')}
     </tbody></table></div>
-    <p class="note">Estado: "acumulando" hasta llegar al objetivo; después "pasa" si ROI &gt; 0 con t &gt; 2 (S1: CLV &gt; 0 y acierto ≥ 52.6 %). Cambiar un umbral reinicia la prueba. Click en S5, S5-Más o S5-Menos para desdoblar en puntos y asistencias (misma fecha de corte).</p></div>
+    <p class="note">Estado: "acumulando" hasta llegar al objetivo; después "pasa" si ROI &gt; 0 con t &gt; 2 (S1: CLV &gt; 0 y acierto ≥ 52.6 %). Cambiar un umbral reinicia la prueba. Click en S5, S5-Más, S5-Menos o S5-Menos-P55 para desdoblar en puntos y asistencias (misma fecha de corte).</p></div>
     <div class="card"><div class="card-title">Reglas fijadas</div><div class="tablewrap"><table><thead><tr><th class="l">Hipótesis</th><th class="l">Regla</th><th class="l">De dónde sale</th><th class="l">Criterio para darla por probada</th></tr></thead><tbody>
       ${R.map(r => `<tr><td class="l"><b>${esc(r.id)}</b></td><td class="l wrap" style="min-width:260px">${esc(r.regla)}</td><td class="l muted wrap" style="min-width:260px">${esc(r.base)}</td><td class="l wrap" style="min-width:180px">${esc(r.criterio)}</td></tr>`).join('')}</tbody></table></div></div>
     <div class="card"><div class="card-title">P&L acumulado (1u por selección, cuota Betano)${hipSel ? ' — ' + esc(hipSel) : ' — todas'}${statNom ? ' · ' + statNom : ''}</div>${hipCurve(rows, desde)}
