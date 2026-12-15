@@ -897,7 +897,38 @@ function pfUpdate() {
     <div class="tablewrap"><table><thead><tr><th class="l" rowspan="2">Grupo</th><th rowspan="2" class="gs">Liq.</th><th rowspan="2">P final</th><th rowspan="2">Cuota</th><th colspan="4" class="grp gs">Retroactivo (antes del ${esc(desde)})</th><th colspan="4" class="grp gs">Oficial (desde el ${esc(desde)})</th></tr>
       <tr><th class="gs">n</th><th>Acierto</th><th>ROI</th><th>t</th><th class="gs">n</th><th>Acierto</th><th>ROI</th><th>t</th></tr></thead><tbody>
       ${grupos.map(([n, rs]) => fila(n, rs)).join('')}${s6.length ? fila('⭐ S6 · Menos puntos, línea alta', s6) : ''}${fila('Todo lo seleccionado', base)}</tbody></table></div>
-    <p class="note">ROI = apostar 1 unidad a la cuota de Betano en cada selección. El margen de Betano es ~6.5 % en el Más/Menos y mayor en escaleras: una P final bien calibrada no basta para ganar, hace falta que difiera del mercado y tenga razón. t con error estándar por jugador-partido.</p></div>`;
+    <p class="note">ROI = apostar 1 unidad a la cuota de Betano en cada selección. El margen de Betano es ~6.5 % en el Más/Menos y mayor en escaleras: una P final bien calibrada no basta para ganar, hace falta que difiera del mercado y tenga razón. t con error estándar por jugador-partido.</p></div>
+    ${pfCharts(base, grupos, s6, desde)}`;
+}
+// Evolución por día (todas las fechas, con los mismos filtros). Las series se alinean en un eje de días común para que el hover muestre todas.
+function pfCharts(base, grupos, s6, desde) {
+  const liq = x => x.filter(r => r.hit != null), dias = [...new Set(liq(base.concat(s6)).map(r => r.fecha))].sort();
+  if (dias.length < 2) return '<div class="card"><div class="empty">Hacen falta al menos 2 días con selecciones liquidadas para ver la evolución.</div></div>';
+  const pt = (i, y, extra) => ({ x: i, y, lbl: dias[i].slice(5), extra: (dias[i] >= desde ? 'oficial' : 'retroactivo') + (extra ? ' · ' + extra : '') });
+  const COL = { pts: 'var(--series-1)', ast: 'var(--series-2)', reb: 'var(--series-3)' };
+  // 1) P&L acumulado por grupo
+  const plSerie = (nom, rows, c, dash) => { const por = {}; liq(rows).forEach(r => por[r.fecha] = (por[r.fecha] || 0) + (r.hit ? r.price - 1 : -1));
+    let acc = 0; return { name: nom, c, dash, pts: dias.map((d, i) => pt(i, (acc += por[d] || 0), liq(rows).filter(r => r.fecha <= d).length + ' liq.')) }; };
+  const S1 = grupos.map(([n, rs]) => plSerie(n, rs, COL[rs[0].stat], rs[0].tipo === 'lad'));
+  if (s6.length) S1.push(plSerie('S6 · Menos puntos, línea alta', s6, 'var(--text-primary)', true));
+  S1.push(plSerie('Todo lo seleccionado', base, 'var(--text-muted)', true));
+  // 2) acierto acumulado vs P final media acumulada (¿la P final dice la verdad con el tiempo?)
+  const cumul = f => { let n = 0, a = 0; return dias.map((d, i) => { liq(base).filter(r => r.fecha === d).forEach(r => { n++; a += f(r); }); return pt(i, n ? a / n : null, n + ' liq.'); }).filter(q => q.y != null); };
+  const S2 = [{ name: 'Acierto acumulado', c: 'var(--series-1)', pts: cumul(r => r.hit) }, { name: 'P final media', c: 'var(--series-2)', dash: true, pts: cumul(r => r.p_final) }];
+  // 3) Brier acumulado: modelo vs mercado vs P final en las líneas Más/Menos (menor = mejor). Ignora P mínima y cuota: mide la calidad de la P, no la regla.
+  const mm = pfRows().filter(r => r.tipo === 'mm' && r.hit != null && r.p_model != null && r.p_mkt != null && (!PF.stat || r.stat === PF.stat));
+  const brier = f => { let n = 0, a = 0; return dias.map((d, i) => { mm.filter(r => r.fecha === d).forEach(r => { n++; a += (f(r) - r.hit) ** 2; }); return n ? pt(i, a / n, n + ' líneas') : null; }).filter(Boolean); };
+  const S3 = [{ name: 'P modelo', c: 'var(--series-2)', pts: brier(r => r.p_model) }, { name: 'P mercado', c: 'var(--series-3)', pts: brier(r => r.p_mkt) }, { name: 'P final', c: 'var(--series-1)', pts: brier(r => r.p_final) }];
+  const leg = ss => `<div class="legend">${ss.map(x => `<span><i style="background:${x.c}"></i>${esc(x.name)}</span>`).join('')}</div>`;
+  return `<div class="card"><div class="card-title">Evolución · P&L acumulado por día <span class="muted">(1u por selección, mismos filtros)</span></div>${leg(S1)}
+      ${lineChart(S1, { yfmt: v => sgn(v) + 'u', zero: true })}
+      <p class="note">Cada punto es el acumulado al cierre del día. Las líneas punteadas son las escaleras, S6 y el total. El hover marca si el día es retroactivo u oficial (desde el ${esc(desde)}); lo retroactivo no prueba nada porque los pesos salieron de esas semanas.</p></div>
+    <div class="card"><div class="card-title">Evolución · acierto acumulado vs P final media</div>${leg(S2)}
+      ${S2[0].pts.length > 1 ? lineChart(S2, { yfmt: v => pct(v, 1) }) : '<div class="empty">Sin datos.</div>'}
+      <p class="note">Si la P final dice la verdad, las dos líneas se juntan a medida que se acumulan selecciones. Acierto por debajo de la P final = promete de más.</p></div>
+    <div class="card"><div class="card-title">Evolución · Brier acumulado, Más/Menos${PF.stat ? ' · ' + PF.stat : ''} <span class="muted">(menor = mejor)</span></div>${leg(S3)}
+      ${S3[0].pts.length > 1 ? lineChart(S3, { yfmt: v => num(v, 4) }) : '<div class="empty">Sin datos.</div>'}
+      <p class="note">Compara la calidad de la P en las líneas Más/Menos (lado más probable de cada línea). Antes de ${esc(desde)} la P final usa pesos ajustados con esas mismas semanas, así que su ventaja ahí es optimista; lo que cuenta es cómo evolucione desde esa fecha. Ignora la P mínima y la cuota.</p></div>`;
 }
 
 function renderAll() {
