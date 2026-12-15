@@ -127,6 +127,7 @@ svg .axis { stroke: var(--border-2); } svg .gridl { stroke: var(--grid); }
   <section id="t-crit"></section>
   <section id="t-equipos"></section>
   <section id="t-hip"></section>
+  <section id="t-pfinal"></section>
   <section id="t-mezcla"></section>
   <section id="t-datos"></section>
 </div><div id="tip"></div></div>
@@ -173,8 +174,8 @@ $('#meta').innerHTML = PUB ? `Actualizado ${esc(m.generado)} · PICK y COMBO del
 
 // ---------- pestañas
 const TABS_ALL = [['apuestas', 'Mis apuestas'], ['partidos', 'Partidos'], ['reglas', 'Reglas (PICK)'], ['registro', 'Registro (todas las cuotas)'], ['tendencias', 'Tendencias'], ['mercados', 'Mercados'], ['calib', 'Calibración'],
-  ['estudio', 'Estudio EV / CLV'], ['clv', 'CLV Betano'], ['crit', 'Descanso y bajas'], ['equipos', 'Por equipo'], ['hip', 'Hipótesis'], ['mezcla', 'P mezcla'], ['datos', 'Datos']];
-const TABS = PUB ? [['picks', 'Apuestas'], ['reglas', 'Por regla'], ['registro', 'Mercados (todas las cuotas)'], ['calib', 'Calibración'], ['hip', 'Hipótesis'], ['mezcla', 'P mezcla']]
+  ['estudio', 'Estudio EV / CLV'], ['clv', 'CLV Betano'], ['crit', 'Descanso y bajas'], ['equipos', 'Por equipo'], ['hip', 'Hipótesis'], ['pfinal', 'P final'], ['mezcla', 'P mezcla'], ['datos', 'Datos']];
+const TABS = PUB ? [['picks', 'Apuestas'], ['reglas', 'Por regla'], ['registro', 'Mercados (todas las cuotas)'], ['calib', 'Calibración'], ['hip', 'Hipótesis'], ['pfinal', 'P final'], ['mezcla', 'P mezcla']]
   .concat((D.apuestas || []).length ? [['apuestas', 'Apostadas por mí']] : []) : [['picks', 'Apuestas']].concat(TABS_ALL);
 $('#tabs').innerHTML = TABS.map(([k, t]) => `<button data-k="${k}">${t}</button>`).join('');
 const showTab = k => { document.querySelectorAll('nav.tabs button').forEach(b => b.classList.toggle('on', b.dataset.k === k));
@@ -836,9 +837,72 @@ function renderDatos() {
       <div class="tablewrap"><table><thead><tr><th class="l">Día (UTC)</th><th>Fotos (partido × momento)</th></tr></thead><tbody>${(d.fotos_betano || []).map(f => `<tr><td class="l">${esc(f.dia)}</td><td>${f.fotos}</td></tr>`).join('') || '<tr><td colspan="2" class="empty">—</td></tr>'}</tbody></table></div></div></div>`;
 }
 
+// ---------- P FINAL: líneas Más/Menos (modelo + mercado) y escaleras «N+» ancladas al Más/Menos del jugador
+const PF = { fecha: null, tipo: 'mm', stat: '', side: '', p: 55, cuota: 3 };   // vista inicial: Más/Menos (menor margen que las escaleras)
+let PFR = null;
+const hhPE = iso => iso ? new Date(iso).toLocaleTimeString('es-PE', { hour: 'numeric', minute: '2-digit', timeZone: 'America/Lima' }) : '';
+function pfRows() {
+  if (PFR) return PFR;
+  const Z = D.pfinal || {}, J = Z.juegos || {};
+  const conv = (cols, arr, tipo) => (arr || []).map(f => { const r = { tipo }; cols.forEach((c, i) => r[c] = f[i]);
+    const j = J[r.game_id] || ['', '', null]; r.fecha = j[0]; r.partido = j[1]; r.start = j[2];
+    if (tipo === 'mm') { r.side = r.side === 'o' ? 'over' : 'under'; r.sel = `${r.subject} ${r.side === 'over' ? 'Más' : 'Menos'} de ${r.line} ${r.stat}`; }
+    else { r.side = 'over'; r.sel = `${r.subject} ${Math.floor(r.line) + 1}+ ${r.stat} (escalera)`; }
+    r.ev = r.p_final * r.price - 1;
+    r.s6 = tipo === 'mm' && r.stat === 'pts' && r.side === 'under' && r.line >= (Z.s6_linea || 19.5);
+    return r; });
+  PFR = conv(Z.cols_mm, Z.mm, 'mm').concat(conv(Z.cols_lad, Z.lad, 'lad'));
+  return PFR;
+}
+function renderPFinal() {
+  const el = $('#t-pfinal'), Z = D.pfinal;
+  if (!Z || !(Z.mm || []).length) { el.innerHTML = '<div class="empty">Sin datos de P final: correr tracker_export.py.</div>'; return; }
+  const fechas = [...new Set(pfRows().map(r => r.fecha))].filter(Boolean).sort().reverse();
+  if (PF.fecha == null) PF.fecha = fechas[0] || '';
+  const opt = (v, t, cur) => `<option value="${v}" ${String(v) === String(cur) ? 'selected' : ''}>${t}</option>`, W = Z.pesos || {};
+  el.innerHTML = `<div class="card"><div class="card-title">P final de props y selección</div>
+    <p class="note" style="margin-bottom:10px"><b>Líneas Más/Menos:</b> P final = mezcla en logit de la P del modelo y la del mercado <b>sin margen</b> (las dos cuotas de Betano), con peso del modelo
+      <b>puntos ${pct(W.pts, 0)}, asistencias ${pct(W.ast, 0)}, rebotes ${pct(W.reb, 0)}</b>: el modelo no le gana al mercado en asistencias ni rebotes, así que ahí la P final es la del mercado.
+      Se muestra el lado con mayor P. <b>Escaleras «N+»:</b> se <b>anclan</b> a la línea Más/Menos del mismo jugador (se ajusta la media del modelo hasta reproducir esa P final y con ella se calculan todos los escalones).
+      Se elige por <b>P final</b>; el EV es solo informativo (P final × cuota − 1). <b>S6</b> ⭐ = Menos de puntos con línea ≥ ${Z.s6_linea}, hipótesis en prueba.
+      Los pesos salieron de las semanas anteriores al ${esc(Z.desde)}: todo lo anterior es <b>retroactivo</b> (no prueba nada); desde esa fecha cuenta hacia adelante. Las horas están en hora de Perú.</p>
+    <div class="filters">Fecha <select id="pf-f">${opt('', 'Todas', PF.fecha)}${fechas.map(f => opt(f, f, PF.fecha)).join('')}</select>
+      · Tipo <select id="pf-t">${opt('', 'Más/Menos y escaleras', PF.tipo)}${opt('mm', 'Solo Más/Menos', PF.tipo)}${opt('lad', 'Solo escaleras', PF.tipo)}</select>
+      · Estadística <select id="pf-s">${opt('', 'Todas', PF.stat)}${opt('pts', 'Puntos', PF.stat)}${opt('ast', 'Asistencias', PF.stat)}${opt('reb', 'Rebotes', PF.stat)}</select>
+      · Lado <select id="pf-d">${opt('', 'Ambos', PF.side)}${opt('over', 'Más', PF.side)}${opt('under', 'Menos', PF.side)}</select>
+      · P mínima <input type="range" id="pf-p" min="50" max="80" step="1" value="${PF.p}" style="vertical-align:middle"> <b id="pf-pv"></b>
+      · Cuota máx <select id="pf-c">${opt(3, '3.0', PF.cuota)}${opt(2.2, '2.2', PF.cuota)}${opt(2, '2.0', PF.cuota)}${opt(1.9, '1.9', PF.cuota)}</select></div></div><div id="pf-out"></div>`;
+  const upd = () => { PF.fecha = $('#pf-f').value; PF.tipo = $('#pf-t').value; PF.stat = $('#pf-s').value; PF.side = $('#pf-d').value; PF.p = +$('#pf-p').value; PF.cuota = +$('#pf-c').value; pfUpdate(); };
+  $('#pf-p').oninput = upd; ['#pf-f', '#pf-t', '#pf-s', '#pf-d', '#pf-c'].forEach(s => $(s).onchange = upd);
+  pfUpdate();
+}
+function pfUpdate() {
+  const Z = D.pfinal, P = PF.p / 100, out = $('#pf-out'), desde = Z.desde;
+  $('#pf-pv').textContent = PF.p + ' %';
+  const base = pfRows().filter(r => (!PF.tipo || r.tipo === PF.tipo) && (!PF.stat || r.stat === PF.stat) && (!PF.side || r.side === PF.side) && r.price <= PF.cuota && r.p_final >= P);
+  const dia = base.filter(r => !PF.fecha || r.fecha === PF.fecha).sort((a, b) => (a.start || '').localeCompare(b.start || '') || b.p_final - a.p_final);
+  const cls = v => v > 0 ? 'hit1' : v < 0 ? 'hit0' : '';
+  const fila = (nom, rows) => { const o = hipStats(rows.filter(r => r.fecha >= desde)), q = hipStats(rows.filter(r => r.fecha < desde)), c = x => x.liquidadas ? `${pct(x.acierto)}</td><td class="${cls(x.roi)}">${sgn(100 * x.roi)}%` : '—</td><td>—';
+    const pm = rows.filter(r => r.hit != null), pmed = pm.length ? pm.reduce((a, r) => a + r.p_final, 0) / pm.length : null;
+    return `<tr><td class="l"><b>${nom}</b></td><td class="gs">${pm.length}</td><td>${pct(pmed)}</td><td>${num(q.cuota ?? o.cuota, 2)}</td><td class="gs">${q.liquidadas}</td><td>${c(q)}</td><td>${q.t == null ? '—' : sgn(q.t, 2)}</td>
+      <td class="gs">${o.liquidadas}</td><td>${c(o)}</td><td>${o.t == null ? '—' : sgn(o.t, 2)}</td></tr>`; };
+  const grupos = []; ['mm', 'lad'].forEach(t => ['pts', 'ast', 'reb'].forEach(s => { const rs = base.filter(r => r.tipo === t && r.stat === s); if (rs.length) grupos.push([`${t === 'mm' ? 'Más/Menos' : 'Escaleras'} · ${s === 'pts' ? 'puntos' : s === 'ast' ? 'asistencias' : 'rebotes'}`, rs]); }));
+  const s6 = pfRows().filter(r => r.s6 && r.price <= PF.cuota);      // S6 no usa P: ignora el filtro de P mínima
+  const top = dia.slice(0, 400);
+  out.innerHTML = `<div class="card"><div class="card-title">Selecciones <span class="muted">· ${dia.length}${PF.fecha ? ' el ' + esc(PF.fecha) : ''} con P final ≥ ${PF.p} %${dia.length > 400 ? ' (se muestran 400)' : ''}</span></div>
+    <div class="tablewrap scroll"><table><thead><tr><th class="l">Hora</th><th class="l">Partido</th><th class="l">Selección</th><th>Cuota</th><th class="gs">P modelo</th><th>P mercado</th><th>P final</th><th>EV info</th><th></th><th class="l">Real</th><th></th></tr></thead><tbody>
+    ${top.map(r => `<tr><td class="l">${hhPE(r.start)}</td><td class="l">${esc(r.partido)}</td><td class="l">${esc(r.sel)}${r.tipo === 'lad' ? '' : ''}</td><td>${num(r.price, 2)}</td><td class="gs">${pct(r.p_model)}</td><td>${r.p_mkt == null ? '—' : pct(r.p_mkt)}</td><td><b>${pct(r.p_final)}</b></td>
+      <td class="${cls(r.ev)}">${sgn(100 * r.ev)}%</td><td>${r.s6 ? '⭐ S6' : ''}</td><td class="l">${r.real == null ? '—' : esc(r.real)}</td><td class="${r.hit === 1 ? 'hit1' : r.hit === 0 ? 'hit0' : ''}">${r.hit == null ? '' : r.hit ? '✓' : '✗'}</td></tr>`).join('') || '<tr><td colspan="11" class="empty">Sin selecciones con estos filtros.</td></tr>'}</tbody></table></div></div>
+    <div class="card"><div class="card-title">Desempeño de esa regla, todas las fechas <span class="muted">· mismos filtros de tipo, estadística, lado, P y cuota</span></div>
+    <div class="tablewrap"><table><thead><tr><th class="l" rowspan="2">Grupo</th><th rowspan="2" class="gs">Liq.</th><th rowspan="2">P final</th><th rowspan="2">Cuota</th><th colspan="4" class="grp gs">Retroactivo (antes del ${esc(desde)})</th><th colspan="4" class="grp gs">Oficial (desde el ${esc(desde)})</th></tr>
+      <tr><th class="gs">n</th><th>Acierto</th><th>ROI</th><th>t</th><th class="gs">n</th><th>Acierto</th><th>ROI</th><th>t</th></tr></thead><tbody>
+      ${grupos.map(([n, rs]) => fila(n, rs)).join('')}${s6.length ? fila('⭐ S6 · Menos puntos, línea alta', s6) : ''}${fila('Todo lo seleccionado', base)}</tbody></table></div>
+    <p class="note">ROI = apostar 1 unidad a la cuota de Betano en cada selección. El margen de Betano es ~6.5 % en el Más/Menos y mayor en escaleras: una P final bien calibrada no basta para ganar, hace falta que difiera del mercado y tenga razón. t con error estándar por jugador-partido.</p></div>`;
+}
+
 function renderAll() {
-  if (PUB) { renderMetrics(); renderPicks(); renderReglas(); renderRegistro(); renderApuestas(); renderCalibPub(); renderHip(); renderMezcla(); return; }
-  renderMetrics(); renderPicks(); renderApuestas(); renderPartidos(); renderReglas(); renderRegistro(); renderTendencias(); renderMercados(); renderCalib(); renderEstudio(); renderCLV(); renderCrit(); renderEquipos(); renderHip(); renderMezcla(); renderDatos();
+  if (PUB) { renderMetrics(); renderPicks(); renderReglas(); renderRegistro(); renderApuestas(); renderCalibPub(); renderHip(); renderPFinal(); renderMezcla(); return; }
+  renderMetrics(); renderPicks(); renderApuestas(); renderPartidos(); renderReglas(); renderRegistro(); renderTendencias(); renderMercados(); renderCalib(); renderEstudio(); renderCLV(); renderCrit(); renderEquipos(); renderHip(); renderPFinal(); renderMezcla(); renderDatos();
 }
 renderAll();
 { const h = (location.hash || '#picks').slice(1); showTab(TABS.some(t => t[0] === h) ? h : 'picks'); }
