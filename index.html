@@ -890,15 +890,51 @@ function pfUpdate() {
   const s6 = pfRows().filter(r => r.s6 && r.price <= PF.cuota);      // S6 no usa P: ignora el filtro de P mínima
   const top = dia.slice(0, 400);
   out.innerHTML = `<div class="card"><div class="card-title">Selecciones <span class="muted">· ${dia.length}${PF.fecha ? ' el ' + esc(PF.fecha) : ''} con P final ≥ ${PF.p} %${dia.length > 400 ? ' (se muestran 400)' : ''}</span></div>
-    <div class="tablewrap scroll"><table><thead><tr><th class="l">Hora</th><th class="l">Partido</th><th class="l">Selección</th><th>Cuota</th><th class="gs">P modelo</th><th>P mercado</th><th>P final</th><th>EV info</th><th></th><th class="l">Real</th><th></th></tr></thead><tbody>
-    ${top.map(r => `<tr><td class="l">${hhPE(r.start)}</td><td class="l">${esc(r.partido)}</td><td class="l">${esc(r.sel)}${r.tipo === 'lad' ? '' : ''}</td><td>${num(r.price, 2)}</td><td class="gs">${pct(r.p_model)}</td><td>${r.p_mkt == null ? '—' : pct(r.p_mkt)}</td><td><b>${pct(r.p_final)}</b></td>
-      <td class="${cls(r.ev)}">${sgn(100 * r.ev)}%</td><td>${r.s6 ? '⭐ S6' : ''}</td><td class="l">${r.real == null ? '—' : esc(r.real)}</td><td class="${r.hit === 1 ? 'hit1' : r.hit === 0 ? 'hit0' : ''}">${r.hit == null ? '' : r.hit ? '✓' : '✗'}</td></tr>`).join('') || '<tr><td colspan="11" class="empty">Sin selecciones con estos filtros.</td></tr>'}</tbody></table></div></div>
+    <div class="tablewrap scroll"><table><thead><tr><th class="l">Hora</th><th class="l">Partido</th><th class="l">Selección</th><th>Cuota</th><th class="gs">P modelo</th><th>P mercado</th><th>P final</th><th class="gs" data-tip="P de que el jugador juegue menos de 30 min (salida temprana: blowout, lesión, faltas). Solo titulares de 28+ min habituales.">P sale &lt;30'</th><th class="gs" data-tip="P de que juegue 4 o más minutos sobre sus minutos habituales (suele ir con compañeros ausentes).">P juega +</th><th>EV info</th><th></th><th class="l">Real</th><th></th></tr></thead><tbody>
+    ${top.map(r => `<tr><td class="l">${hhPE(r.start)}</td><td class="l">${esc(r.partido)}</td><td class="l">${esc(r.sel)}${r.tipo === 'lad' ? '' : ''}</td><td>${num(r.price, 2)}</td><td class="gs">${pct(r.p_model)}</td><td>${r.p_mkt == null ? '—' : pct(r.p_mkt)}</td><td><b>${pct(r.p_final)}</b></td><td class="gs">${r.p_short == null ? '—' : pct(r.p_short, 0)}</td><td class="gs">${r.p_long == null ? '—' : pct(r.p_long, 0)}</td>
+      <td class="${cls(r.ev)}">${sgn(100 * r.ev)}%</td><td>${r.s6 ? '⭐ S6' : ''}</td><td class="l">${r.real == null ? '—' : esc(r.real)}</td><td class="${r.hit === 1 ? 'hit1' : r.hit === 0 ? 'hit0' : ''}">${r.hit == null ? '' : r.hit ? '✓' : '✗'}</td></tr>`).join('') || '<tr><td colspan="13" class="empty">Sin selecciones con estos filtros.</td></tr>'}</tbody></table></div></div>
     <div class="card"><div class="card-title">Desempeño de esa regla, todas las fechas <span class="muted">· mismos filtros de tipo, estadística, lado, P y cuota</span></div>
     <div class="tablewrap"><table><thead><tr><th class="l" rowspan="2">Grupo</th><th rowspan="2" class="gs">Liq.</th><th rowspan="2">P final</th><th rowspan="2">Cuota</th><th colspan="4" class="grp gs">Retroactivo (antes del ${esc(desde)})</th><th colspan="4" class="grp gs">Oficial (desde el ${esc(desde)})</th></tr>
       <tr><th class="gs">n</th><th>Acierto</th><th>ROI</th><th>t</th><th class="gs">n</th><th>Acierto</th><th>ROI</th><th>t</th></tr></thead><tbody>
       ${grupos.map(([n, rs]) => fila(n, rs)).join('')}${s6.length ? fila('⭐ S6 · Menos puntos, línea alta', s6) : ''}${fila('Todo lo seleccionado', base)}</tbody></table></div>
     <p class="note">ROI = apostar 1 unidad a la cuota de Betano en cada selección. El margen de Betano es ~6.5 % en el Más/Menos y mayor en escaleras: una P final bien calibrada no basta para ganar, hace falta que difiera del mercado y tenga razón. t con error estándar por jugador-partido.</p></div>
+    ${pfSalidas(s6, desde)}
     ${pfCharts(base, grupos, s6, desde)}`;
+}
+// Salidas tempranas (2026-12-17): ¿cuánto del Menos de las estrellas (S6) viene de que el jugador juegue < 30 min, y se puede anticipar?
+function pfSalidas(s6, desde) {
+  const cls = v => v > 0 ? 'hit1' : v < 0 ? 'hit0' : '', M = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
+  const uniq = rs => { const seen = new Set(); return rs.filter(r => { const k = r.game_id + '|' + r.subject; if (seen.has(k)) return false; seen.add(k); return true; }); };
+  const pj = uniq(pfRows().filter(r => r.tipo === 'mm' && r.p_short != null && r.min != null && (!PF.stat || r.stat === PF.stat))).sort((a, b) => a.p_short - b.p_short);
+  const cal = [0, 1, 2, 3, 4].map(i => pj.slice(Math.floor(i * pj.length / 5), Math.floor((i + 1) * pj.length / 5))).filter(x => x.length)
+    .map(x => ({ n: x.length, p: M(x.map(r => r.p_short)), real: M(x.map(r => r.min < 30 ? 1 : 0)) }));
+  const sx = s6.filter(r => r.min != null && r.hit != null);
+  const fila = (nom, xs, tot) => { const o = hipStats(xs);
+    return `<tr><td class="l">${nom}</td><td class="gs">${xs.length}</td><td>${tot ? pct(xs.length / tot, 0) : '—'}</td><td>${o.liquidadas ? pct(o.acierto) : '—'}</td><td class="${cls(o.roi)}">${o.liquidadas ? sgn(100 * o.roi) + '%' : '—'}</td></tr>`; };
+  const ter = (key, nom) => { const c = sx.filter(r => r[key] != null).sort((a, b) => a[key] - b[key]); if (c.length < 9) return '';
+    return [0, 1, 2].map(i => { const xs = c.slice(Math.floor(i * c.length / 3), Math.floor((i + 1) * c.length / 3)), o = hipStats(xs);
+      return `<tr><td class="l">${nom} ${['baja', 'media', 'alta'][i]}</td><td class="gs">${xs.length}</td><td>${pct(M(xs.map(r => r[key])), 0)}</td><td>${pct(M(xs.map(r => r.min < 30 ? 1 : 0)), 0)}</td><td>${pct(o.acierto)}</td><td class="${cls(o.roi)}">${sgn(100 * o.roi)}%</td></tr>`; }).join(''); };
+  const dias = [...new Set(uniq(sx.filter(r => r.p_short != null)).map(r => r.fecha))].sort();
+  let grafico = '';
+  if (dias.length > 1) { const us = uniq(sx.filter(r => r.p_short != null)); let n = 0, a = 0, b = 0; const pr = [], pp = [];
+    dias.forEach((d, i) => { us.filter(r => r.fecha === d).forEach(r => { n++; a += r.min < 30 ? 1 : 0; b += r.p_short; });
+      const ex = { x: i, lbl: d.slice(5), extra: n + ' S6 con P calculada' }; pr.push({ ...ex, y: a / n }); pp.push({ ...ex, y: b / n }); });
+    grafico = `<div class="legend"><span><i style="background:var(--series-1)"></i>Salidas &lt;30 min reales (acumulado)</span><span><i style="background:var(--series-2)"></i>P de salida media</span></div>
+      ${lineChart([{ name: 'Salidas reales', c: 'var(--series-1)', pts: pr }, { name: 'P media', c: 'var(--series-2)', dash: true, pts: pp }], { yfmt: v => pct(v, 0) })}`; }
+  return `<div class="card"><div class="card-title">Salidas tempranas · ¿de dónde sale el Menos de S6? <span class="muted">(informativo)</span></div>
+    <div class="tablewrap"><table><thead><tr><th class="l">S6 liquidadas</th><th class="gs">n</th><th>Parte</th><th>Acierto Menos</th><th>ROI</th></tr></thead><tbody>
+      ${fila('Todas', sx, sx.length)}${fila('Jugó &lt; 30 min', sx.filter(r => r.min < 30), sx.length)}${fila('Jugó ≥ 30 min', sx.filter(r => r.min >= 30), sx.length)}
+      ${fila('Retroactivo (antes del ' + esc(desde) + ')', sx.filter(r => r.fecha < desde), sx.filter(r => r.fecha < desde).length)}${fila('Oficial (desde el ' + esc(desde) + ')', sx.filter(r => r.fecha >= desde), sx.filter(r => r.fecha >= desde).length)}</tbody></table></div>
+    ${ter('p_short', 'P sale <30\'') ? `<div class="tablewrap" style="margin-top:12px"><table><thead><tr><th class="l">S6 por tercil</th><th class="gs">n</th><th>P media</th><th>Salida real</th><th>Acierto Menos</th><th>ROI</th></tr></thead><tbody>${ter('p_short', 'P sale <30\'')}${ter('p_long', 'P juega +')}</tbody></table></div>` : ''}
+    ${(() => { const c = sx.filter(r => r.cola != null).sort((a, b) => a.cola - b.cola); if (c.length < 9) return '';
+      return `<div class="card-title" style="margin-top:14px">Cola derecha del mercado (escaleras) <span class="muted">· S6 por tercil</span></div><div class="tablewrap"><table><thead><tr><th class="l">Cola</th><th class="gs">n</th><th>Pendiente</th><th>Acierto Menos</th><th>ROI</th></tr></thead><tbody>${[0, 1, 2].map(i => { const xs = c.slice(Math.floor(i * c.length / 3), Math.floor((i + 1) * c.length / 3)), o = hipStats(xs);
+        return `<tr><td class="l">${['fina', 'media', 'gruesa'][i]}</td><td class="gs">${xs.length}</td><td>${num(M(xs.map(r => r.cola)), 2)}</td><td>${pct(o.acierto)}</td><td class="${cls(o.roi)}">${sgn(100 * o.roi)}%</td></tr>`; }).join('')}</tbody></table></div>
+        <p class="note">Pendiente = ln[ P(≥ 1.2 × línea) / P(≥ línea) ] con 1/cuota de las escaleras de Betano: <b>gruesa</b> = el mercado ve más cola de noches grandes (media sobre la mediana). Idea: con cola gruesa el Menos debería ganar más. En 2026-27 (n = 278 S6) la cola gruesa acertó 65 % y la fina 52 %, pero la regresión con la cuota da t ≈ 1.3: no concluyente, se mide hacia adelante.</p>`; })()}
+    <div class="card-title" style="margin-top:14px">Calibración de la P de salida <span class="muted">(todos los jugadores con P, por quintil)</span></div>
+    <div class="tablewrap"><table><thead><tr><th class="l">Quintil</th><th class="gs">n</th><th>P predicha</th><th>Salida real</th></tr></thead><tbody>
+      ${cal.map((c, i) => `<tr><td class="l">Q${i + 1}</td><td class="gs">${c.n}</td><td>${pct(c.p, 0)}</td><td>${pct(c.real, 0)}</td></tr>`).join('') || '<tr><td colspan="4" class="empty">Sin datos.</td></tr>'}</tbody></table></div>
+    ${grafico}
+    <p class="note"><b>Salida temprana</b> = el titular (28+ min habituales) juega menos de 30 min. En S6 el Menos gana casi siempre cuando eso pasa y poco más de la mitad de las veces cuando no: esa es la fuente del acierto. La P de salida (modelo con minutos habituales, margen esperado, bajas, descanso y días sin jugar; AUC ≈ 0.70 fuera de muestra) <b>no mejoró el Menos sobre la cuota</b> (t ≈ −1 en 852 líneas), por eso se muestra y se mide pero no entra en la P final. Entrenada con temporadas ≤ 2026: todo lo de 2026-27 es fuera de muestra. Detalle en data/backtest/minutos_salida.md.</p></div>`;
 }
 // Evolución por día (todas las fechas, con los mismos filtros). Las series se alinean en un eje de días común para que el hover muestre todas.
 function pfCharts(base, grupos, s6, desde) {
