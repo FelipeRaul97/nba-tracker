@@ -696,7 +696,7 @@ function renderHip() {
   if (!R.length) { el.innerHTML = '<div class="empty">Sin hipótesis: correr tracker_export.py.</div>'; return; }
   const desde0 = H.vigente_desde, all = H.detalle || [], hs = R.find(r => r.id === hipSel);
   const desde = (hs && hs.desde) || desde0;     // S5-Más / S5-Menos cuentan desde su propia fecha
-  const match = x => !hipSel || x.hid === hipSel || (hs && hs.de && x.hid === hs.de && x.side === hs.side && (hs.pmin == null || (x.p_model != null && x.p_model >= hs.pmin)) && (hs.cola_min == null || (x.cola != null && x.cola >= hs.cola_min)));
+  const match = x => !hipSel || x.hid === hipSel || (hs && hs.de && x.hid === hs.de && x.side === hs.side && (hs.pmin == null || (x.p_model != null && x.p_model >= hs.pmin)) && (hs.cola_min == null || (x.cola != null && x.cola >= hs.cola_min)) && (hs.flag == null || x[hs.flag] === true));
   const s5Sel = !!hs && (hs.id === 'S5' || hs.de === 'S5');
   if (!s5Sel) hipStat = '';
   const statNom = (S5STAT.find(([k]) => k === hipStat) || [])[1];
